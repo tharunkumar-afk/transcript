@@ -284,29 +284,34 @@ async function uploadToGCS(accessToken, localFilePath, gcsFileName) {
   }
 }
 
-// Transcribe using GCS URI (long-running recognition - better for phone calls with gaps)
+// Transcribe using GCS URI with v2 API batchRecognize (better for phone calls with gaps)
 async function transcribeWithGCS(accessToken, gcsUri) {
-  console.log('Starting long-running recognition with GCS URI...');
+  console.log('Starting v2 batchRecognize with GCS URI...');
   console.log(`Using GCS URI: ${gcsUri}`);
   
   const requestBody = {
     config: {
-      languageCode: 'en-IN',
-      enableWordTimeOffsets: true,
-      enableWordConfidence: true,
-      enableAutomaticPunctuation: true,
-      diarizationConfig: {
-        enableSpeakerDiarization: true,
-        minSpeakerCount: 1,
-        maxSpeakerCount: 2,
-      },
+      autoDecodingConfig: {},
+      model: "long",
+      languageCodes: ["en-IN"],
+      features: {
+        enableWordTimeOffsets: true,
+        enableWordConfidence: true,
+        multiChannelMode: "SEPARATE_RECOGNITION_PER_CHANNEL"
+      }
     },
-    audio: {
-      uri: gcsUri
+    files: [
+      { uri: gcsUri }
+    ],
+    recognitionOutputConfig: {
+      gcsOutputConfig: {
+        uri: `gs://${GCS_BUCKET_NAME}/transcripts`
+      }
     }
   };
   
-  const apiUrl = `${SPEECH_API_BASE}/speech:longRunningRecognize`;
+  // v2 API endpoint
+  const apiUrl = `https://speech.googleapis.com/v2/projects/${PROJECT_ID}/locations/global/recognizers/_:batchRecognize`;
   
   try {
     const response = await axios({
@@ -320,9 +325,15 @@ async function transcribeWithGCS(accessToken, gcsUri) {
       timeout: 30000
     });
     
-    const operationName = response.data.name;
-    console.log('✅ Long-running operation started!');
-    return await pollOperation(accessToken, operationName);
+    console.log('✅ Batch recognition operation started!');
+    console.log('Response:', JSON.stringify(response.data, null, 2));
+    
+    // v2 API returns operation, need to poll for results
+    if (response.data.name) {
+      return await pollOperation(accessToken, response.data.name);
+    }
+    
+    return response.data;
   } catch (error) {
     if (error.response) {
       console.error('API Error:', error.response.data);
@@ -645,8 +656,24 @@ async function transcribeSpeech() {
       }
     }
     
-    // Step 4: Transcribe using base64
-    const response = await transcribeWithBase64(accessToken, convertedAudioPath);
+    // Step 4: Try GCS upload and v2 API first (if GCS access available), otherwise use base64
+    let response;
+    let useGCS = false;
+    
+    try {
+      // Try to upload to GCS and use v2 API
+      console.log('Attempting to upload to GCS and use v2 batchRecognize API...\n');
+      const gcsUri = await uploadToGCS(accessToken, localAudioPath, AUDIO_FILE_NAME);
+      response = await transcribeWithGCS(accessToken, gcsUri);
+      useGCS = true;
+      console.log('✅ Using v2 API with GCS (complete transcription including gaps)\n');
+    } catch (gcsError) {
+      // If GCS fails, fallback to base64
+      console.log('⚠️  GCS upload failed, falling back to base64 encoding...');
+      console.log(`   Error: ${gcsError.message}\n`);
+      console.log('   Using synchronous recognition with base64 (may miss speech after gaps)\n');
+      response = await transcribeWithBase64(accessToken, convertedAudioPath);
+    }
     
     // Step 5: Display results
     displayResults(response);
