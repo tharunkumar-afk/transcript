@@ -1,0 +1,15 @@
+{
+  "name": "audio-transcription",
+  "version": "1.0.0",
+  "description": "Transcribe audio using Google Cloud Speech-to-Text",
+  "main": "transcribe-final.js",
+  "scripts": {
+    "transcribe": "node transcribe-final.js",
+    "transcribe-final": "node transcribe-final.js",
+    "start": "node transcribe-final.js"
+  },
+  "dependencies": {
+    "axios": "^1.6.0",
+    "google-auth-library": "^9.15.1"
+  }
+}
